@@ -37,12 +37,15 @@ function shuffle(arr, rng = Math.random) {
   }
   return a;
 }
-function isCorrect(q, selected) {
-  const a = new Set(q.answerList);
+function isCorrectSet(ansList, selected) {
+  const a = new Set(ansList);
   const s = new Set(selected);
   if (a.size !== s.size) return false;
   for (const x of a) if (!s.has(x)) return false;
   return true;
+}
+function isCorrect(q, selected) {
+  return isCorrectSet(q.answerList, selected);
 }
 function toast(msg, ms = 1500) {
   const t = $('#toast');
@@ -653,12 +656,18 @@ function startSession(mode, params = {}) {
   navigate('quiz');
 }
 
-// 选项乱序：同一会话内题目选项顺序固定（修复判分后重排）
-function orderedOptions(q) {
-  if (!settings.shuffleOpt) return q.options;
+// 选项视图：乱序时打乱选项内容，但字母仍按 A、B、C、D… 自上而下排列，
+// 正确答案字母随之重新映射；同一会话内同一题的排列固定
+function optionView(q) {
+  if (!settings.shuffleOpt) return { opts: q.options, ans: q.answerList };
   const seed = session && session.seed ? session.seed : 0;
-  const rng = mulberry32(hashStr(q.id + '|' + seed));
-  return shuffle(q.options, rng);
+  const rng = mulberry32(hashStr('opt|' + q.id + '|' + seed));
+  const picked = shuffle(q.options, rng);
+  const labels = q.options.map((_, i) => String.fromCharCode(65 + i)); // 自上而下固定 A、B、C…
+  const opts = picked.map((o, i) => ({ label: labels[i], text: o.text, orig: o.label }));
+  const map = {};
+  opts.forEach(v => map[v.orig] = v.label);
+  return { opts, ans: q.answerList.map(l => map[l]).sort() };
 }
 
 function renderQuiz() {
@@ -670,7 +679,9 @@ function renderQuiz() {
   const stored = session.answers[q.id];
   const ans = stored || (review ? { selected: [], correct: false, skipped: true } : null);
   const p = getP(q.id); // 只读
-  const options = orderedOptions(q);
+  const view = optionView(q);
+  const options = view.opts;
+  const ansLabels = view.ans;
   const selected = ans ? ans.selected : [];
 
   $('#view').innerHTML = `
@@ -688,17 +699,15 @@ function renderQuiz() {
     </div>
 
     <div class="options" id="options">
-      ${options.map(o => optionHTML(o, q, selected, ans)).join('')}
+      ${options.map(o => optionHTML(o, ansLabels, selected, ans)).join('')}
     </div>
     ${q.type === 'multi' && !ans ? '<div class="multi-hint">多选题，请选择所有正确选项后点击确认</div>' : ''}
 
     <div class="feedback ${ans ? (ans.correct ? 'ok show' : 'bad show') : ''}" id="feedback">
       <div class="ft">${ans ? (ans.skipped ? '○ 未作答' : ans.correct ? '✓ 回答正确' : '✗ 回答错误') : ''}</div>
       <div class="fans">
-        ${ans ? `<div>正确答案：<b>${q.answer}</b>　你的答案：<b>${selected.join('') || '未作答'}</b></div>
-          <div style="margin-top:6px;color:var(--ink-2)">${q.answerList.map(l => {
-            const op = q.options.find(x => x.label === l); return op ? `${l}. ${escapeHTML(op.text)}` : '';
-          }).join('；')}</div>` : ''}
+        ${ans ? `<div>正确答案：<b>${ansLabels.join('')}</b>　你的答案：<b>${selected.join('') || '未作答'}</b></div>
+          <div style="margin-top:6px;color:var(--ink-2)">${options.filter(o => ansLabels.includes(o.label)).map(o => `${o.label}. ${escapeHTML(o.text)}`).join('；')}</div>` : ''}
       </div>
     </div>
 
@@ -741,10 +750,10 @@ function renderQuiz() {
 function renderStem(t) {
   return escapeHTML(t).replace(/_{2,}/g, '<span class="blank">＿＿</span>');
 }
-function optionHTML(o, q, selected, ans) {
+function optionHTML(o, ansLabels, selected, ans) {
   let cls = 'option';
   if (ans) {
-    if (q.answerList.includes(o.label)) cls += ' show-correct';
+    if (ansLabels.includes(o.label)) cls += ' show-correct';
     if (selected.includes(o.label) && !ans.correct) cls += ' bad';
     else if (selected.includes(o.label) && ans.correct) cls += ' ok';
   } else if (selected.includes(o.label)) cls += ' sel';
@@ -757,7 +766,7 @@ function renderMultiSelection(cur) {
 function grade(selected) {
   if (!session || session.review) return;
   const q = QBYID[session.ids[session.idx]];
-  const correct = isCorrect(q, selected);
+  const correct = isCorrectSet(optionView(q).ans, selected);
   session.answers[q.id] = { selected: selected.slice(), correct };
   recordAnswer(q.id, correct, session.mode);
   renderQuiz();
@@ -915,7 +924,7 @@ function renderExam() {
   const total = session.ids.length;
   const ans = session.answers[q.id];
   const selected = ans ? ans.selected : [];
-  const options = orderedOptions(q);
+  const options = optionView(q).opts;
   const answered = examAnsweredCount();
 
   $('#view').innerHTML = `
@@ -1040,7 +1049,7 @@ function submitExam(auto) {
     const q = QBYID[id];
     const a = session.answers[id];
     const sel = a ? a.selected : [];
-    const ok = sel.length > 0 && isCorrect(q, sel);
+    const ok = sel.length > 0 && isCorrectSet(optionView(q).ans, sel);
     if (ok) correct++;
     if (q.type === 'single') { single.t++; if (ok) single.c++; } else { multi.t++; if (ok) multi.c++; }
     if (sel.length > 0) recordAnswer(id, ok, 'exam');
@@ -1165,6 +1174,9 @@ function renderDetail() {
   setTop('题目详情', true);
   showTabbar(false);
   const p = getP(q.id); // 只读
+  // 该题属于当前会话时沿用答题时的选项排列，避免字母与作答不一致
+  const view = session && session.ids && session.ids.includes(q.id)
+    ? optionView(q) : { opts: q.options, ans: q.answerList };
   $('#view').innerHTML = `
     <div class="quiz-top">
       <div><span class="chip ${q.type === 'single' ? 'chip-single' : 'chip-multi'}">${q.type === 'single' ? '单选题' : '多选题'}</span>
@@ -1176,12 +1188,12 @@ function renderDetail() {
       <div class="qstem">${renderStem(q.question)}</div>
     </div>
     <div class="options">
-      ${q.options.map(o => `<div class="option ${q.answerList.includes(o.label) ? 'show-correct' : ''}">
+      ${view.opts.map(o => `<div class="option ${view.ans.includes(o.label) ? 'show-correct' : ''}">
         <div class="olabel">${o.label}</div><div class="otext">${escapeHTML(o.text)}</div></div>`).join('')}
     </div>
     <div class="feedback ok show">
-      <div class="ft">正确答案：${q.answer}</div>
-      <div class="fans">${q.answerList.map(l => { const op = q.options.find(x => x.label === l); return op ? `${l}. ${escapeHTML(op.text)}` : ''; }).join('；')}</div>
+      <div class="ft">正确答案：${view.ans.join('')}</div>
+      <div class="fans">${view.opts.filter(o => view.ans.includes(o.label)).map(o => `${o.label}. ${escapeHTML(o.text)}`).join('；')}</div>
     </div>
     <div class="card row small muted">
       <div>历史作答：答对 ${p.correct} 次 · 答错 ${p.wrong} 次</div>
