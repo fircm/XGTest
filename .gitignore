@@ -1,4 +1,44 @@
-raw_text/
-gh_login.log
+# =============================================================
+# 仓库只保留浏览器运行必需的文件：index.html / style.css / app.js / data.js
+# 其余（IDE 配置、Python 工具链、源数据与中间产物）一律不提交
+# =============================================================
+
+# ===== PyCharm / JetBrains IDE 配置 =====
+.idea/
+*.iml
+
+# ===== Python 虚拟环境（项目根 .venv）=====
+.venv/
+venv/
+env/
+ENV/
+
+# ===== Python 缓存与构建产物 =====
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ===== 本项目：数据处理工具链与源/产物数据（本地保留，不进 Git）=====
+/parse.py
+/validate.py
+/raw_data/
+/questions.json
+
+# ===== 日志 =====
+*.log
+
+# ===== 系统垃圾文件 =====
 .DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== Node（若将来引入构建工具）=====
 node_modules/
+dist/
+build/
